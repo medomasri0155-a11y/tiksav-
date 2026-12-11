@@ -1,0 +1,295 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/java/com/tiksave/app
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "TikSave"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.tiksave.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.tiksave.app"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission
+                  android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+                  android:maxSdkVersion="28" />
+
+              <application
+                  android:label="TikSave"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/tiksave/app/MainActivity.kt <<'EOF'
+          package com.tiksave.app
+
+          import android.app.Activity
+          import android.app.DownloadManager
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Environment
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.net.URLEncoder
+          import kotlin.concurrent.thread
+
+          class MainActivity : Activity() {
+
+              private lateinit var input: EditText
+              private lateinit var status: TextView
+              private lateinit var button: Button
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val d = resources.displayMetrics.density
+                  val pad = (20 * d).toInt()
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad * 2, pad, pad)
+                      layoutDirection = View.LAYOUT_DIRECTION_RTL
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "TikSave"
+                      textSize = 28f
+                      gravity = Gravity.CENTER
+                  }
+
+                  input = EditText(this).apply {
+                      hint = "الصق رابط الفيديو هنا"
+                      setSingleLine(true)
+                      layoutDirection = View.LAYOUT_DIRECTION_LTR
+                  }
+
+                  val pasteBtn = Button(this).apply {
+                      text = "لصق من الحافظة"
+                      setOnClickListener {
+                          val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                          val t = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+                          input.setText(extractUrl(t) ?: t)
+                      }
+                  }
+
+                  button = Button(this).apply {
+                      text = "تحميل"
+                      setOnClickListener { startDownload() }
+                  }
+
+                  status = TextView(this).apply {
+                      textSize = 16f
+                      setPadding(0, pad, 0, 0)
+                  }
+
+                  root.addView(title)
+                  root.addView(input)
+                  root.addView(pasteBtn)
+                  root.addView(button)
+                  root.addView(status)
+                  setContentView(root)
+
+                  handleIntent(intent)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  handleIntent(intent)
+              }
+
+              private fun handleIntent(i: Intent?) {
+                  if (i?.action == Intent.ACTION_SEND) {
+                      val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+                      val url = extractUrl(text) ?: text
+                      input.setText(url)
+                      startDownload()
+                  }
+              }
+
+              private fun extractUrl(text: String): String? =
+                  Regex("https?://\\S+").find(text)?.value
+
+              private fun setStatus(msg: String, busy: Boolean = false) {
+                  runOnUiThread {
+                      status.text = msg
+                      button.isEnabled = !busy
+                  }
+              }
+
+              private fun startDownload() {
+                  val link = extractUrl(input.text.toString()) ?: input.text.toString().trim()
+                  if (link.isEmpty()) {
+                      setStatus("اكتب أو الصق الرابط الأول")
+                      return
+                  }
+                  setStatus("جاري جلب الفيديو...", true)
+
+                  thread {
+                      try {
+                          val videoUrl = resolveVideoUrl(link)
+                          if (videoUrl == null) {
+                              setStatus("معرفتش أجيب الفيديو. اتأكد إن الرابط صح أو جرب تاني بعد شوية.")
+                              return@thread
+                          }
+                          enqueue(videoUrl)
+                          setStatus("بدأ التحميل. هتلاقي الفيديو في المعرض (مجلد Movies/TikSave).")
+                      } catch (e: Exception) {
+                          setStatus("حصل خطأ: " + (e.message ?: "غير معروف"))
+                      }
+                  }
+              }
+
+              private fun resolveVideoUrl(link: String): String? {
+                  val conn = URL("https://www.tikwm.com/api/").openConnection() as HttpURLConnection
+                  try {
+                      conn.requestMethod = "POST"
+                      conn.connectTimeout = 15000
+                      conn.readTimeout = 20000
+                      conn.doOutput = true
+                      conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                      conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                      val body = "url=" + URLEncoder.encode(link, "UTF-8") + "&hd=1"
+                      conn.outputStream.use { it.write(body.toByteArray()) }
+
+                      val text = conn.inputStream.bufferedReader().use { it.readText() }
+                      val json = JSONObject(text)
+                      if (json.optInt("code", -1) != 0) return null
+
+                      val data = json.getJSONObject("data")
+                      var url = data.optString("hdplay", "")
+                      if (url.isEmpty()) url = data.optString("play", "")
+                      if (url.isEmpty()) return null
+                      if (url.startsWith("/")) url = "https://www.tikwm.com$url"
+                      return url
+                  } finally {
+                      conn.disconnect()
+                  }
+              }
+
+              private fun enqueue(videoUrl: String) {
+                  val name = "TikSave/tiksave_" + System.currentTimeMillis() + ".mp4"
+                  val req = DownloadManager.Request(Uri.parse(videoUrl))
+                      .setTitle("TikSave")
+                      .setMimeType("video/mp4")
+                      .addRequestHeader("User-Agent", "Mozilla/5.0")
+                      .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                      .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, name)
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  dm.enqueue(req)
+              }
+          }
+          EOF
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TikSave-APK
+          path: app/build/outputs/apk/debug/*.apk
