@@ -1,5 +1,11 @@
 name: Build APK
 
+# ===== عدّل البيانات دي بس =====
+env:
+  DEV_NAME: "Mo Elmasri"
+  DEV_PHONE: "201014945682"
+# ===============================
+
 on:
   push:
   workflow_dispatch:
@@ -22,6 +28,8 @@ jobs:
       - name: Create project files
         run: |
           mkdir -p app/src/main/java/com/tiksave/app
+          mkdir -p app/src/main/res/mipmap-nodpi
+          mkdir -p app/src/main/res/drawable-nodpi
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -68,8 +76,8 @@ jobs:
                   applicationId = "com.tiksave.app"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 4
+                  versionName = "4.0"
               }
 
               compileOptions {
@@ -93,10 +101,11 @@ jobs:
                   android:maxSdkVersion="28" />
 
               <application
+                  android:icon="@mipmap/ic_launcher"
                   android:label="TikSave"
                   android:supportsRtl="true"
                   android:usesCleartextTraffic="false"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  android:theme="@android:style/Theme.Material.NoActionBar">
 
                   <activity
                       android:name=".MainActivity"
@@ -121,81 +130,351 @@ jobs:
 
           import android.app.Activity
           import android.app.DownloadManager
+          import android.content.ActivityNotFoundException
           import android.content.ClipboardManager
           import android.content.Context
           import android.content.Intent
+          import android.content.res.ColorStateList
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.Outline
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
           import android.os.Environment
+          import android.text.SpannableString
+          import android.text.Spanned
+          import android.text.style.ForegroundColorSpan
           import android.view.Gravity
           import android.view.View
-          import android.widget.Button
+          import android.view.ViewGroup
+          import android.view.ViewOutlineProvider
           import android.widget.EditText
+          import android.widget.ImageView
           import android.widget.LinearLayout
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
           import android.widget.TextView
+          import android.widget.Toast
+          import org.json.JSONArray
           import org.json.JSONObject
           import java.net.HttpURLConnection
           import java.net.URL
           import java.net.URLEncoder
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
           import kotlin.concurrent.thread
 
           class MainActivity : Activity() {
 
+              private val devName = "__DEV_NAME__"
+              private val devPhone = "__DEV_PHONE__"
+
+              private val cBg = 0xFF0B0D12.toInt()
+              private val cCard = 0xFF151922.toInt()
+              private val cCard2 = 0xFF1F2430.toInt()
+              private val cStroke = 0xFF272C38.toInt()
+              private val cMuted = 0xFF8B93A1.toInt()
+              private val cAccent = 0xFFFE2C55.toInt()
+              private val cPurple = 0xFF7B2FF7.toInt()
+              private val cGreen = 0xFF25D366.toInt()
+              private val cOk = 0xFF4ADE80.toInt()
+              private val cErr = 0xFFF87171.toInt()
+
+              private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+              private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+              private var audioMode = false
+              private var working = false
+
               private lateinit var input: EditText
               private lateinit var status: TextView
-              private lateinit var button: Button
+              private lateinit var progress: ProgressBar
+              private lateinit var btnGo: TextView
+              private lateinit var segVideo: TextView
+              private lateinit var segAudio: TextView
+              private lateinit var histBox: LinearLayout
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun roundBg(color: Int, r: Int): GradientDrawable =
+                  GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = dp(r).toFloat()
+                  }
+
+              private fun cardBg(color: Int, r: Int): GradientDrawable =
+                  roundBg(color, r).apply { setStroke(dp(1), cStroke) }
+
+              private fun gradBg(c1: Int, c2: Int, r: Int): GradientDrawable =
+                  GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c1, c2)).apply {
+                      cornerRadius = dp(r).toFloat()
+                  }
+
+              private fun lp(w: Int, h: Int, top: Int = 0): LinearLayout.LayoutParams =
+                  LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
+
+              private fun ui(block: () -> Unit) {
+                  runOnUiThread { block() }
+              }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  window.statusBarColor = cBg
+                  window.navigationBarColor = cBg
 
-                  val d = resources.displayMetrics.density
-                  val pad = (20 * d).toInt()
-
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(cBg)
+                      isFillViewport = true
+                  }
                   val root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(pad, pad * 2, pad, pad)
+                      setPadding(dp(18), dp(36), dp(18), dp(28))
                       layoutDirection = View.LAYOUT_DIRECTION_RTL
                   }
 
-                  val title = TextView(this).apply {
-                      text = "TikSave"
-                      textSize = 28f
+                  // ---- Header
+                  val titleText = SpannableString("TikSave")
+                  titleText.setSpan(ForegroundColorSpan(cAccent), 3, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                  root.addView(TextView(this).apply {
+                      text = titleText
+                      textSize = 34f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
+                  })
+                  root.addView(TextView(this).apply {
+                      text = "نزّل من تيك توك على السريع يا باشا 😎"
+                      textSize = 14f
+                      setTextColor(cMuted)
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(4), 0, dp(20))
+                  })
+
+                  // ---- Main card
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = cardBg(cCard, 22)
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
                   }
 
+                  val inputRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
                   input = EditText(this).apply {
-                      hint = "الصق رابط الفيديو هنا"
+                      hint = "الزق اللينك هنا يا غالي"
+                      setHintTextColor(cMuted)
+                      setTextColor(Color.WHITE)
+                      textSize = 14f
                       setSingleLine(true)
+                      background = roundBg(cCard2, 14)
+                      setPadding(dp(14), dp(13), dp(14), dp(13))
                       layoutDirection = View.LAYOUT_DIRECTION_LTR
+                      layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
                   }
-
-                  val pasteBtn = Button(this).apply {
-                      text = "لصق من الحافظة"
+                  val pasteBtn = TextView(this).apply {
+                      text = "الزق"
+                      textSize = 14f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = roundBg(cCard2, 14)
+                      setPadding(dp(16), dp(13), dp(16), dp(13))
+                      layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) }
                       setOnClickListener {
                           val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                           val t = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
                           input.setText(extractUrl(t) ?: t)
                       }
                   }
+                  inputRow.addView(pasteBtn)
+                  inputRow.addView(input)
+                  card.addView(inputRow)
 
-                  button = Button(this).apply {
-                      text = "تحميل"
+                  val seg = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      background = roundBg(cCard2, 14)
+                      setPadding(dp(4), dp(4), dp(4), dp(4))
+                      layoutParams = lp(MATCH, WRAP, 12)
+                  }
+                  segVideo = TextView(this).apply {
+                      text = "فيديو"
+                      setOnClickListener { audioMode = false; updateUi() }
+                  }
+                  segAudio = TextView(this).apply {
+                      text = "صوت MP3"
+                      setOnClickListener { audioMode = true; updateUi() }
+                  }
+                  for (s in listOf(segVideo, segAudio)) {
+                      s.textSize = 14f
+                      s.typeface = Typeface.DEFAULT_BOLD
+                      s.gravity = Gravity.CENTER
+                      s.setPadding(0, dp(10), 0, dp(10))
+                      s.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+                      seg.addView(s)
+                  }
+                  card.addView(seg)
+
+                  btnGo = TextView(this).apply {
+                      text = "نزّل يا اسطى"
+                      textSize = 17f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = gradBg(cAccent, cPurple, 16)
+                      layoutParams = lp(MATCH, dp(54), 14)
                       setOnClickListener { startDownload() }
                   }
+                  card.addView(btnGo)
+
+                  progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                      max = 100
+                      visibility = View.GONE
+                      progressTintList = ColorStateList.valueOf(cAccent)
+                      indeterminateTintList = ColorStateList.valueOf(cAccent)
+                      layoutParams = lp(MATCH, dp(6), 14)
+                  }
+                  card.addView(progress)
 
                   status = TextView(this).apply {
-                      textSize = 16f
-                      setPadding(0, pad, 0, 0)
+                      textSize = 14f
+                      setTextColor(cMuted)
+                      gravity = Gravity.CENTER
+                      layoutParams = lp(MATCH, WRAP, 10)
+                  }
+                  card.addView(status)
+                  root.addView(card)
+
+                  // ---- History
+                  val histHeader = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      layoutParams = lp(MATCH, WRAP, 22)
+                  }
+                  histHeader.addView(TextView(this).apply {
+                      text = "آخر اللي نزّلته"
+                      textSize = 17f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+                  })
+                  histHeader.addView(TextView(this).apply {
+                      text = "امسح السجل"
+                      textSize = 13f
+                      setTextColor(cMuted)
+                      setPadding(dp(8), dp(4), dp(8), dp(4))
+                      setOnClickListener {
+                          getSharedPreferences("h", MODE_PRIVATE).edit().remove("list").apply()
+                          renderHistory()
+                      }
+                  })
+                  root.addView(histHeader)
+                  histBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  root.addView(histBox)
+
+                  // ---- Developer card
+                  root.addView(buildDevCard())
+
+                  scroll.addView(root)
+                  setContentView(scroll)
+
+                  updateUi()
+                  renderHistory()
+                  handleIntent(intent)
+              }
+
+              private fun buildDevCard(): View {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      background = cardBg(cCard, 22)
+                      setPadding(dp(18), dp(22), dp(18), dp(18))
+                      layoutParams = lp(MATCH, WRAP, 26)
                   }
 
-                  root.addView(title)
-                  root.addView(input)
-                  root.addView(pasteBtn)
-                  root.addView(button)
-                  root.addView(status)
-                  setContentView(root)
+                  val size = dp(92)
+                  val photoId = resources.getIdentifier("dev_photo", "drawable", packageName)
+                  val bmp: Bitmap? = if (photoId != 0) {
+                      try { loadPhoto(photoId) } catch (e: Exception) { null }
+                  } else null
 
-                  handleIntent(intent)
+                  val avatar: View = if (bmp != null) {
+                      ImageView(this).apply {
+                          setImageBitmap(bmp)
+                          scaleType = ImageView.ScaleType.CENTER_CROP
+                          outlineProvider = object : ViewOutlineProvider() {
+                              override fun getOutline(view: View, outline: Outline) {
+                                  outline.setOval(0, 0, view.width, view.height)
+                              }
+                          }
+                          clipToOutline = true
+                      }
+                  } else {
+                      TextView(this).apply {
+                          text = devName.take(1).uppercase()
+                          textSize = 34f
+                          typeface = Typeface.DEFAULT_BOLD
+                          setTextColor(Color.WHITE)
+                          gravity = Gravity.CENTER
+                          background = GradientDrawable(
+                              GradientDrawable.Orientation.TL_BR,
+                              intArrayOf(cAccent, cPurple)
+                          ).apply { shape = GradientDrawable.OVAL }
+                      }
+                  }
+                  avatar.layoutParams = LinearLayout.LayoutParams(size, size)
+                  box.addView(avatar)
+
+                  box.addView(TextView(this).apply {
+                      text = "المطوّر بتاع التطبيق"
+                      textSize = 12f
+                      setTextColor(cMuted)
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(12), 0, 0)
+                  })
+                  box.addView(TextView(this).apply {
+                      text = devName
+                      textSize = 20f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                  })
+                  box.addView(TextView(this).apply {
+                      text = "كلمني على واتساب يا باشا"
+                      textSize = 16f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = roundBg(cGreen, 16)
+                      layoutParams = lp(MATCH, dp(50), 16)
+                      setOnClickListener { openWhatsApp() }
+                  })
+                  return box
+              }
+
+              private fun openWhatsApp() {
+                  try {
+                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send?phone=$devPhone")))
+                  } catch (e: Exception) {
+                      try {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$devPhone")))
+                      } catch (e2: Exception) {
+                          Toast.makeText(this, "الواتساب مش راضي يفتح يا اسطى", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+              }
+
+              private fun updateUi() {
+                  val onBg = roundBg(cAccent, 10)
+                  val offBg = roundBg(Color.TRANSPARENT, 10)
+                  segVideo.background = if (audioMode) offBg else onBg
+                  segAudio.background = if (audioMode) onBg else offBg
+                  segVideo.setTextColor(if (audioMode) cMuted else Color.WHITE)
+                  segAudio.setTextColor(if (audioMode) Color.WHITE else cMuted)
+                  btnGo.alpha = if (working) 0.5f else 1f
               }
 
               override fun onNewIntent(intent: Intent) {
@@ -206,8 +485,7 @@ jobs:
               private fun handleIntent(i: Intent?) {
                   if (i?.action == Intent.ACTION_SEND) {
                       val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
-                      val url = extractUrl(text) ?: text
-                      input.setText(url)
+                      input.setText(extractUrl(text) ?: text)
                       startDownload()
                   }
               }
@@ -215,37 +493,59 @@ jobs:
               private fun extractUrl(text: String): String? =
                   Regex("https?://\\S+").find(text)?.value
 
-              private fun setStatus(msg: String, busy: Boolean = false) {
-                  runOnUiThread {
+              private fun setStatus(msg: String, color: Int = cMuted) {
+                  ui {
                       status.text = msg
-                      button.isEnabled = !busy
+                      status.setTextColor(color)
+                  }
+              }
+
+              private fun fail(msg: String) {
+                  working = false
+                  ui {
+                      status.text = msg
+                      status.setTextColor(cErr)
+                      progress.visibility = View.GONE
+                      btnGo.alpha = 1f
                   }
               }
 
               private fun startDownload() {
-                  val link = extractUrl(input.text.toString()) ?: input.text.toString().trim()
+                  if (working) return
+                  val raw = input.text.toString().trim()
+                  val link = extractUrl(raw) ?: raw
                   if (link.isEmpty()) {
-                      setStatus("اكتب أو الصق الرابط الأول")
+                      setStatus("حط اللينك الأول يا زميلي 😅", cErr)
                       return
                   }
-                  setStatus("جاري جلب الفيديو...", true)
+                  val audio = audioMode
+                  working = true
+                  ui {
+                      btnGo.alpha = 0.5f
+                      progress.visibility = View.VISIBLE
+                      progress.isIndeterminate = true
+                  }
+                  setStatus("ثانية واحدة يا اسطى، بدوّر على الفيديو... 🔍")
 
                   thread {
                       try {
-                          val videoUrl = resolveVideoUrl(link)
-                          if (videoUrl == null) {
-                              setStatus("معرفتش أجيب الفيديو. اتأكد إن الرابط صح أو جرب تاني بعد شوية.")
+                          val info = resolve(link, audio)
+                          val url = info?.first ?: ""
+                          if (url.isEmpty()) {
+                              fail(if (audio) "الفيديو ده مفيهوش صوت يا باشا 🤷" else "مش عارف أجيب الفيديو ده يا اسطى، اتأكد من اللينك وجرب تاني")
                               return@thread
                           }
-                          enqueue(videoUrl)
-                          setStatus("بدأ التحميل. هتلاقي الفيديو في المعرض (مجلد Movies/TikSave).")
+                          val id = enqueue(url, audio)
+                          setStatus("شغّالين يا اسطى... ⏳")
+                          ui { progress.isIndeterminate = false; progress.progress = 0 }
+                          watch(id, audio, info?.second ?: "")
                       } catch (e: Exception) {
-                          setStatus("حصل خطأ: " + (e.message ?: "غير معروف"))
+                          fail("في حاجة باظت يا كبير: " + (e.message ?: "غير معروف"))
                       }
                   }
               }
 
-              private fun resolveVideoUrl(link: String): String? {
+              private fun resolve(link: String, audio: Boolean): Pair<String, String>? {
                   val conn = URL("https://www.tikwm.com/api/").openConnection() as HttpURLConnection
                   try {
                       conn.requestMethod = "POST"
@@ -262,29 +562,207 @@ jobs:
                       if (json.optInt("code", -1) != 0) return null
 
                       val data = json.getJSONObject("data")
-                      var url = data.optString("hdplay", "")
-                      if (url.isEmpty()) url = data.optString("play", "")
-                      if (url.isEmpty()) return null
+                      var url: String
+                      if (audio) {
+                          url = data.optString("music", "")
+                      } else {
+                          url = data.optString("hdplay", "")
+                          if (url.isEmpty()) url = data.optString("play", "")
+                      }
                       if (url.startsWith("/")) url = "https://www.tikwm.com$url"
-                      return url
+                      return Pair(url, data.optString("title", ""))
                   } finally {
                       conn.disconnect()
                   }
               }
 
-              private fun enqueue(videoUrl: String) {
-                  val name = "TikSave/tiksave_" + System.currentTimeMillis() + ".mp4"
-                  val req = DownloadManager.Request(Uri.parse(videoUrl))
+              private fun enqueue(url: String, audio: Boolean): Long {
+                  val stamp = System.currentTimeMillis()
+                  val req = DownloadManager.Request(Uri.parse(url))
                       .setTitle("TikSave")
-                      .setMimeType("video/mp4")
                       .addRequestHeader("User-Agent", "Mozilla/5.0")
                       .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                      .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, name)
+                  if (audio) {
+                      req.setMimeType("audio/mpeg")
+                      req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MUSIC, "TikSave/tiksave_$stamp.mp3")
+                  } else {
+                      req.setMimeType("video/mp4")
+                      req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "TikSave/tiksave_$stamp.mp4")
+                  }
                   val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                  dm.enqueue(req)
+                  return dm.enqueue(req)
+              }
+
+              private fun watch(id: Long, audio: Boolean, title: String) {
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  val q = DownloadManager.Query().setFilterById(id)
+                  while (true) {
+                      var st = -1
+                      var done = 0L
+                      var total = 0L
+                      val c = dm.query(q)
+                      if (c != null) {
+                          if (c.moveToFirst()) {
+                              st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                              done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                              total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                          }
+                          c.close()
+                      }
+                      when (st) {
+                          DownloadManager.STATUS_SUCCESSFUL -> {
+                              addHistory(id, audio, title)
+                              working = false
+                              ui {
+                                  progress.progress = 100
+                                  status.text = if (audio) "تم التحميل يا اسطى 100% ✅ الصوت في مجلد Music/TikSave"
+                                  else "تم التحميل يا اسطى 100% ✅ هتلاقيه في المعرض (Movies/TikSave)"
+                                  status.setTextColor(cOk)
+                                  btnGo.alpha = 1f
+                                  renderHistory()
+                              }
+                              return
+                          }
+                          DownloadManager.STATUS_FAILED -> {
+                              fail("التحميل فشل يا كبير 😅 جرب تاني")
+                              return
+                          }
+                          -1 -> {
+                              fail("التحميل اتلغى يا معلم")
+                              return
+                          }
+                          else -> {
+                              if (total > 0) {
+                                  val pc = (done * 100 / total).toInt()
+                                  ui {
+                                      progress.progress = pc
+                                      status.text = "شغّالين يا باشا... $pc% 🔥"
+                                      status.setTextColor(cMuted)
+                                  }
+                              }
+                          }
+                      }
+                      Thread.sleep(400)
+                  }
+              }
+
+              private fun addHistory(id: Long, audio: Boolean, title: String) {
+                  val prefs = getSharedPreferences("h", MODE_PRIVATE)
+                  val old = JSONArray(prefs.getString("list", "[]"))
+                  val arr = JSONArray()
+                  arr.put(
+                      JSONObject()
+                          .put("id", id)
+                          .put("audio", audio)
+                          .put("title", title)
+                          .put("time", System.currentTimeMillis())
+                  )
+                  var i = 0
+                  while (i < old.length() && i < 19) {
+                      arr.put(old.getJSONObject(i))
+                      i++
+                  }
+                  prefs.edit().putString("list", arr.toString()).apply()
+              }
+
+              private fun renderHistory() {
+                  histBox.removeAllViews()
+                  val arr = JSONArray(getSharedPreferences("h", MODE_PRIVATE).getString("list", "[]"))
+                  if (arr.length() == 0) {
+                      histBox.addView(TextView(this).apply {
+                          text = "لسه منزّلتش حاجة يا بطل"
+                          setTextColor(cMuted)
+                          textSize = 14f
+                          setPadding(0, dp(10), 0, dp(6))
+                      })
+                      return
+                  }
+                  val fmt = SimpleDateFormat("dd/MM  HH:mm", Locale.getDefault())
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      val audio = o.optBoolean("audio")
+                      var t = o.optString("title", "")
+                      if (t.isEmpty()) t = "فيديو تيك توك"
+                      if (t.length > 45) t = t.substring(0, 45) + "..."
+                      val id = o.optLong("id")
+
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          background = cardBg(cCard, 14)
+                          setPadding(dp(14), dp(11), dp(14), dp(11))
+                          layoutParams = lp(MATCH, WRAP, 8)
+                          setOnClickListener { openFile(id, audio) }
+                      }
+                      row.addView(TextView(this).apply {
+                          text = (if (audio) "صوت" else "فيديو") + "  •  " + fmt.format(Date(o.optLong("time")))
+                          textSize = 12f
+                          setTextColor(cAccent)
+                      })
+                      row.addView(TextView(this).apply {
+                          text = t
+                          textSize = 14f
+                          setTextColor(Color.WHITE)
+                          setPadding(0, dp(3), 0, 0)
+                      })
+                      histBox.addView(row)
+                  }
+              }
+
+              private fun openFile(id: Long, audio: Boolean) {
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  val uri = dm.getUriForDownloadedFile(id)
+                  if (uri == null) {
+                      Toast.makeText(this, "الملف مش موجود يا اسطى، شكله اتمسح", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val i = Intent(Intent.ACTION_VIEW)
+                      .setDataAndType(uri, if (audio) "audio/*" else "video/*")
+                      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  try {
+                      startActivity(i)
+                  } catch (e: ActivityNotFoundException) {
+                      Toast.makeText(this, "مفيش برنامج يفتح الملف ده يا باشا", Toast.LENGTH_SHORT).show()
+                  } catch (e: Exception) {
+                      Toast.makeText(this, "مقدرتش أفتح الملف يا كبير", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              private fun loadPhoto(resId: Int): Bitmap? {
+                  val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                  BitmapFactory.decodeResource(resources, resId, o)
+                  if (o.outWidth <= 0) return null
+                  var s = 1
+                  while (o.outWidth / s > 600) s *= 2
+                  val o2 = BitmapFactory.Options().apply { inSampleSize = s }
+                  return BitmapFactory.decodeResource(resources, resId, o2)
               }
           }
           EOF
+
+          sed -i "s|__DEV_NAME__|${DEV_NAME}|g; s|__DEV_PHONE__|${DEV_PHONE}|g" app/src/main/java/com/tiksave/app/MainActivity.kt
+
+      - name: Create app icon
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          s = 512
+          im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+          d = ImageDraw.Draw(im)
+          d.rounded_rectangle((0, 0, s, s), radius=110, fill=(254, 44, 85, 255))
+          d.polygon([(190, 100), (322, 100), (322, 250), (400, 250), (256, 400), (112, 250), (190, 250)], fill=(255, 255, 255, 255))
+          d.rounded_rectangle((120, 425, 392, 451), radius=13, fill=(37, 244, 238, 255))
+          im = im.resize((192, 192))
+          im.save("app/src/main/res/mipmap-nodpi/ic_launcher.png")
+          PY
+
+      - name: Add developer photo if uploaded
+        run: |
+          for ext in jpg jpeg png; do
+            if [ -f "photo.$ext" ]; then
+              cp "photo.$ext" "app/src/main/res/drawable-nodpi/dev_photo.$ext"
+            fi
+          done
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
